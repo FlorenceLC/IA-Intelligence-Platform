@@ -349,18 +349,26 @@ async function callGemini(systemPrompt, userPrompt, temperature = 0.3, purpose =
   }
 }
 
+// Garantit un résumé de 2 phrases maximum et 10 bullet points maximum, même si le modèle déborde.
+function limitToTwoSentences(text) {
+  const t = (text || '').trim();
+  if (!t) return t;
+  const sentences = t.match(/[^.!?…]+(?:[.!?…]+(?=\s|$)|$)/g) || [t];
+  return sentences.slice(0, 2).join('').trim();
+}
+
 async function generateSummaryWithMistral(article, purpose = 'manual') {
   const prompt = buildSummaryPrompt(article);
 
   const systemPrompt = `Tu es un spécialiste de la synthèse d'articles IA pour veille professionnelle. Ton public cible est composé de professionnels de l'IA, analystes et chercheurs en veille technologique.
 
-TON ET STYLE : professionnel, neutre, détaillé et riche en contenu. Aucun jugement subjectif. Ne cherche PAS à raccourcir ni à sur-synthétiser : conserve un maximum d'informations de l'article source. Priorise les faits concrets : dates, chiffres, noms propres, organisations, produits, lieux, montants, citations clés, contexte, causes, conséquences et perspectives.
+TON ET STYLE : professionnel, neutre, factuel. Aucun jugement subjectif. Le résumé est très court (2 phrases maximum) ; en revanche les bullet points (keyPoints) doivent être riches en contenu et ne pas être timides : ils portent toute la substance de l'article. Priorise les faits concrets : dates, chiffres, pourcentages, montants, noms propres, organisations, produits, lieux, caractéristiques techniques, contexte, causes et conséquences.
 
 RÉPONDS UNIQUEMENT avec un objet JSON valide, sans markdown, sans backticks, sans texte avant ou après.
 Structure JSON obligatoire :
 {
   "titleFr": "titre traduit ou reformulé en français — clair et factuel",
-  "summary": "résumé détaillé et complet en français, rédigé en un ou deux paragraphes (6 à 10 phrases, environ 150 à 250 mots) : contexte, annonce ou événement principal, acteurs impliqués, chiffres et dates, enjeux techniques, conséquences et portée",
+  "summary": "résumé de l'article en français en 2 phrases MAXIMUM (jamais 3 ou plus) : l'essentiel de ce qui s'est passé et son enjeu",
   "keyPoints": [
     "🏛️ Emoji pertinent + libellé court + détail factuel (chiffre, nom, fait concret)",
     "..."
@@ -370,12 +378,12 @@ Structure JSON obligatoire :
 }
 
 RÈGLES STRICTES sur keyPoints :
-- Entre 8 et 12 bullet points, jamais moins de 8, jamais plus de 12 (si l'article est très court, ne pas inventer : donner tous les faits disponibles)
+- Pas plus de 10 bullet points (visé : 8 à 10 si l'article contient assez de matière ; si l'article est très court, ne rien inventer et donner tous les faits disponibles)
 - Chaque point commence par un emoji PERTINENT par rapport au contenu du point (pas toujours le même)
-- Chaque point = emoji + libellé court + détail factuel développé en 1 à 3 phrases (chiffres, noms, dates, faits vérifiables, éléments de contexte)
+- Chaque point = emoji + libellé court + détail factuel étoffé en 1 à 2 phrases : priorise les faits concrets (dates, chiffres, pourcentages, montants, noms de personnes, d'organisations et de produits, éléments techniques, contexte)
 - Le texte du point n'est PAS en gras
-- Les points clés approfondissent le résumé avec des détails supplémentaires, sans aucune information inventée
-- Ne jamais omettre un fait important de l'article source pour gagner de la place
+- Les points clés approfondissent le résumé avec des informations pertinentes et précises, sans redite avec le résumé et sans aucune information inventée
+- Ne jamais omettre un chiffre ou un fait important de l'article source ; ne pas rester vague
 
 RÈGLE STRICTE sur publicationDate : ne jamais deviner ni inventer une date. Cherche uniquement une date explicitement présente dans le texte (balises meta article:published_time, datePublished, pubdate, <time datetime>, ou date écrite en clair). Si absente : null.
 
@@ -392,10 +400,12 @@ RÈGLE STRICTE sur domain : choisir le domaine le plus précis possible parmi la
     if (!Array.isArray(parsed.keyPoints) || parsed.keyPoints.length === 0) {
       parsed.keyPoints = ['👩🏻‍🚀 Contenu extrait automatiquement'];
     }
+    parsed.summary = limitToTwoSentences(parsed.summary);
+    parsed.keyPoints = parsed.keyPoints.slice(0, 10);
   } catch(e) {
     parsed = {
       titleFr: article.title || 'Article sans titre',
-      summary: text.substring(0, 1500) || 'Résumé non disponible',
+      summary: text.substring(0, 400) || 'Résumé non disponible',
       keyPoints: ['👩🏻‍🚀 Résumé généré depuis l\'URL'],
       domain: article.domain || 'AI technologie',
       publicationDate: null
@@ -435,7 +445,7 @@ Tâche :
 2. Si oui, extrais TOUTES les informations suivantes pour CHAQUE produit/système/technologie IA mentionné (une entrée par produit) :
    - fabricant : nom du fabricant ou de l'organisation
    - produit : nom du produit ou de la technologie
-   - fonctionIA : la fonction de l'IA décrite de façon précise et détaillée en 2 à 3 phrases (capacités, usage opérationnel, technologies mises en œuvre)
+   - fonctionIA : la fonction de l'IA décrite de façon précise en 1 à 2 phrases (capacités, usage opérationnel)
    - anneeSortie : année à partir de laquelle le produit sera/est livré, SI mentionnée explicitement dans le texte. Ce n'est PAS forcément l'année de publication de l'article. Si non mentionnée : "non précisé"
    - statut : un seul parmi "Existant" (commercialisé ou déjà utilisé), "En cours de développement" (annoncé ou en phase de test), "Concept" (idée, prototype ou vision non confirmée comme en développement)
    - categorie : un seul parmi "C4I" (système intégré de commandement/contrôle/communication/renseignement en temps réel), "Fonctions" (l'IA ajoute une fonctionnalité à un système sans en être le cœur — amélioration, assistance, automatisation partielle), "Système d'armes" (plateforme ou système militaire utilisant l'IA pour des fonctions opérationnelles, de ciblage, de décision ou d'autonomie)
@@ -753,7 +763,7 @@ function mergeDuplicateArticles() {
   const { new: newA, existing } = state.currentDuplicateCheck;
   // Fusionne points clés (dédupliqués) et résumé
   const combinedPoints = [...(existing.keyPoints || []), ...(newA.keyPoints || [])];
-  const uniquePoints = [...new Set(combinedPoints)].slice(0, 12);
+  const uniquePoints = [...new Set(combinedPoints)].slice(0, 10);
 
   const merged = {
     ...existing,
@@ -1211,11 +1221,11 @@ La similarité doit être évaluée principalement à partir du contenu des arti
 2. Fusion des articles similaires
 Lorsqu'un doublon est identifié, utilise comme base l'article déjà présent dans la veille et compare ses Informations principales avec celles du nouvel article.
 Cas 1 — Contenu identique : si les informations du nouvel article sont déjà entièrement présentes, ne crée pas de nouvel article, ne modifie pas les informations principales, conserve toutefois le lien du nouvel article.
-Cas 2 — Informations complémentaires : si le nouvel article contient des informations factuelles nouvelles, fusionne-les dans l'article existant, ajoute uniquement les nouveaux éléments factuels, ne répète jamais une information déjà présente, respecte la limite maximale de 12 bullet points.
+Cas 2 — Informations complémentaires : si le nouvel article contient des informations factuelles nouvelles, fusionne-les dans l'article existant, ajoute uniquement les nouveaux éléments factuels, ne répète jamais une information déjà présente, respecte la limite maximale de 10 bullet points.
 
 3. Gestion des bullet points
-Les "Informations principales" doivent contenir entre 8 et 12 bullet points maximum, chacun détaillé en 1 à 3 phrases.
-Lors d'une fusion : ne conserve pas deux bullet points exprimant le même fait ; fusionne les informations similaires ; ajoute uniquement les informations réellement nouvelles ; ne crée jamais un 13e bullet point.
+Les "Informations principales" ne doivent pas dépasser 10 bullet points, chacun riche en faits concrets (dates, chiffres, noms) sur 1 à 2 phrases.
+Lors d'une fusion : ne conserve pas deux bullet points exprimant le même fait ; fusionne les informations similaires ; ajoute uniquement les informations réellement nouvelles ; ne crée jamais un 11e bullet point.
 
 4. Priorité des informations
 Conserve en priorité : les faits précis ; les chiffres ; les noms d'entreprises, personnes, modèles ou technologies ; les dates et échéances ; les informations techniques ; les informations permettant de comprendre les conséquences ou la portée de l'annonce.
@@ -1230,7 +1240,7 @@ Format de réponse :
 {
   "isDuplicate": true | false,
   "mergedKeyPoints": ["point 1", "point 2", ...],
-  "mergedSummary": "résumé consolidé détaillé et complet (6 à 10 phrases, 150 à 250 mots), qui conserve tous les faits des deux articles"
+  "mergedSummary": "résumé consolidé en 2 phrases maximum (jamais plus)"
 }
 Si isDuplicate est false, mergedKeyPoints et mergedSummary peuvent être null.`;
 
@@ -1314,11 +1324,11 @@ Ces deux articles sont-ils des doublons ? Si oui, fournis les keyPoints et le r�
 
         // KeyPoints fusionnés par l'IA (max 7)
         if (Array.isArray(result.mergedKeyPoints) && result.mergedKeyPoints.length > 0) {
-          base.keyPoints = result.mergedKeyPoints.slice(0, 12);
+          base.keyPoints = result.mergedKeyPoints.slice(0, 10);
         }
 
         // Résumé fusionné
-        if (result.mergedSummary) base.summary = result.mergedSummary;
+        if (result.mergedSummary) base.summary = limitToTwoSentences(result.mergedSummary);
 
         // Date la plus ancienne
         if (other.publicationDate && (!base.publicationDate || other.publicationDate < base.publicationDate)) {
@@ -2098,24 +2108,62 @@ function showExportPreview(content) {
   showToast('✅ Export généré — prêt à copier', 'success');
 }
 
+// Prépare le HTML pour Outlook : les « Semaine XX » (data-indent) reçoivent leur retrait en points,
+// car Word/Outlook sort ces paragraphes de la liste et les place sinon contre la marge gauche.
+function buildOutlookReadyContainer(html) {
+  const c = document.createElement('div');
+  c.innerHTML = html;
+  c.querySelectorAll('[data-indent]').forEach(el => {
+    el.style.marginLeft = el.getAttribute('data-indent');
+    el.removeAttribute('data-indent');
+  });
+  return c;
+}
+
+// Copie le HTML avec mise en forme en reproduisant exactement « tout sélectionner + Ctrl+C » :
+// le contenu est affiché (invisible) dans la page, sélectionné, puis copié par le navigateur lui-même.
+// Cette copie « native » est celle qu'Outlook/Word colle avec la bonne mise en page.
+// Repli : API Clipboard (text/html). Doit être appelée depuis un clic.
+function copyRichHtml(html, plain) {
+  return new Promise(resolve => {
+    const c = buildOutlookReadyContainer(html);
+    c.style.cssText = 'position:fixed;left:0;top:0;width:760px;opacity:0;pointer-events:none;z-index:-1';
+    document.body.appendChild(c);
+    let ok = false;
+    try {
+      const sel = window.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(c);
+      sel.removeAllRanges();
+      sel.addRange(range);
+      ok = document.execCommand('copy');
+      sel.removeAllRanges();
+    } catch (e) { ok = false; }
+    const finalHtml = c.innerHTML;
+    document.body.removeChild(c);
+    if (ok) { resolve(true); return; }
+    if (navigator.clipboard && window.ClipboardItem) {
+      const fullHtml = `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>${finalHtml}</body></html>`;
+      navigator.clipboard.write([new ClipboardItem({
+        'text/html':  new Blob([fullHtml], { type: 'text/html' }),
+        'text/plain': new Blob([plain || ''], { type: 'text/plain' })
+      })]).then(() => resolve(true)).catch(() => resolve(false));
+    } else {
+      resolve(false);
+    }
+  });
+}
+
 function copyExport() {
   const preview  = document.getElementById('export-preview');
   const richHtml = preview.dataset.richHtml;
   const plain    = preview.dataset.raw || preview.innerText;
 
   if (richHtml) {
-    // Méthode 1 : API Clipboard moderne avec text/html (fonctionne dans Chrome)
-    if (navigator.clipboard && window.ClipboardItem) {
-      // Gmail requiert que le HTML soit inline-styled — on l'enveloppe dans un doc complet
-      const fullHtml = `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>${richHtml}</body></html>`;
-      const blobHtml  = new Blob([fullHtml], { type: 'text/html'  });
-      const blobPlain = new Blob([plain || preview.innerText], { type: 'text/plain' });
-      navigator.clipboard.write([new ClipboardItem({ 'text/html': blobHtml, 'text/plain': blobPlain })])
-        .then(() => showToast('📋 Copié avec mise en forme — collez dans Gmail (Ctrl+V) ou Confluence', 'success'))
-        .catch(() => _copyExportFallback(richHtml, plain));
-    } else {
-      _copyExportFallback(richHtml, plain);
-    }
+    copyRichHtml(richHtml, plain).then(ok => {
+      if (ok) showToast('📋 Copié avec mise en forme — collez (Ctrl+V) dans Outlook, Gmail ou Confluence', 'success');
+      else _copyExportFallback(richHtml, plain);
+    });
   } else {
     navigator.clipboard.writeText(plain || preview.innerText)
       .then(() => showToast('📋 Copié', 'success'));
@@ -2614,7 +2662,7 @@ function generateMailFromSommaires() {
   body += `<li style="margin-bottom:10px"><strong>🏆 Article(s) à la une :</strong>`;
   for (const s of parsed) {
     const featured = s.items.filter(i => i.isFavorite);
-    body += `<div style="margin:6px 0 0 4px"><strong>${escHtml(s.weekLabel)}</strong></div>`;
+    body += `<p data-indent="36pt" style="margin:6px 0 0 0"><strong>${escHtml(s.weekLabel)}</strong></p>`;
     body += `<ul style="${UL2}">${featured.length > 0 ? featured.map(itemLi).join('') : emptyLi}</ul>`;
   }
   body += `</li>`;
@@ -2626,7 +2674,7 @@ function generateMailFromSommaires() {
     body += `<li style="margin-bottom:8px"><strong>${domDef.emoji}&nbsp;${domDef.label}</strong>`;
     for (const s of parsed) {
       const domItems = s.items.filter(i => i.domain === domDef.key);
-      body += `<div style="margin:4px 0 0 4px"><strong>${escHtml(s.weekLabel)}</strong></div>`;
+      body += `<p data-indent="72pt" style="margin:4px 0 0 0"><strong>${escHtml(s.weekLabel)}</strong></p>`;
       body += `<ul style="${UL3}">${domItems.length > 0 ? domItems.map(itemLi).join('') : emptyLi}</ul>`;
     }
     body += `</li>`;
@@ -2665,7 +2713,6 @@ function generateMailFromSommaires() {
 // Il reste à coller (Ctrl+V) dans le corps du message et à saisir le(s) destinataire(s).
 // (Un lien mailto: ne peut transporter que du texte brut, d'où le collage du contenu formaté.)
 function openMailDraft(subject, htmlBody) {
-  const fullHtml = `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>${htmlBody}</body></html>`;
   const tmp = document.createElement('div');
   tmp.innerHTML = htmlBody;
   const plain = tmp.innerText || tmp.textContent || '';
@@ -2677,38 +2724,12 @@ function openMailDraft(subject, htmlBody) {
     a.click();
     setTimeout(() => a.remove(), 1000);
   };
-  const done = () => {
-    showToast('✅ Mail copié — dans la fenêtre Outlook qui s\'ouvre, cliquez dans le message et faites Ctrl+V, puis ajoutez le destinataire', 'success');
-    openCompose();
-  };
-  const fallback = () => {
-    try {
-      const el = document.createElement('div');
-      el.innerHTML = htmlBody;
-      el.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
-      document.body.appendChild(el);
-      const sel = window.getSelection();
-      const range = document.createRange();
-      range.selectNodeContents(el);
-      sel.removeAllRanges();
-      sel.addRange(range);
-      const ok = document.execCommand('copy');
-      sel.removeAllRanges();
-      document.body.removeChild(el);
-      if (ok) { done(); return; }
-    } catch (e) { /* on tombe sur l'avertissement */ }
-    showToast('⚠ Copie automatique impossible — utilisez le bouton « Copier (formaté) » de la prévisualisation puis collez dans Outlook', 'warning');
-    openCompose();
-  };
 
-  if (navigator.clipboard && window.ClipboardItem) {
-    navigator.clipboard.write([new ClipboardItem({
-      'text/html':  new Blob([fullHtml], { type: 'text/html' }),
-      'text/plain': new Blob([plain],    { type: 'text/plain' })
-    })]).then(done).catch(fallback);
-  } else {
-    fallback();
-  }
+  copyRichHtml(htmlBody, plain).then(ok => {
+    if (ok) showToast('✅ Mail copié — dans la fenêtre Outlook qui s\'ouvre, cliquez dans le message et faites Ctrl+V, puis ajoutez le destinataire', 'success');
+    else showToast('⚠ Copie automatique impossible — utilisez le bouton « Copier (formaté) » de la prévisualisation puis collez dans Outlook', 'warning');
+    openCompose();
+  });
 }
 
 function exportNewsletter() {
@@ -2781,7 +2802,7 @@ function formatArticleNewsletterMerged(articles) {
   // Combine all unique key points
   const allPoints = [];
   articles.forEach(a => (a.keyPoints || []).forEach(p => { if (!allPoints.includes(p)) allPoints.push(p); }));
-  const points = allPoints.slice(0, 12).map(p => `• ${p}`).join('\n');
+  const points = allPoints.slice(0, 10).map(p => `• ${p}`).join('\n');
 
   let block = '';
   block += `${main.titleFr || main.title}\n`;
