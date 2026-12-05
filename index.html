@@ -5,6 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
   <title>IA Intelligence Platform</title>
   <link rel="stylesheet" href="style.css" />
+  <!-- ── Application installable (PWA) ── -->
+  <link rel="manifest" href="manifest.webmanifest" />
+  <meta name="theme-color" content="#152032" />
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png" />
+  <link rel="icon" type="image/png" sizes="48x48" href="icons/favicon-48.png" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="IA Veille" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <style>
     .banned-word-tag {
       display:inline-flex;align-items:center;gap:2px;
@@ -829,6 +839,30 @@
   </div>
 </div>
 
+<button id="pwa-install-btn" class="pwa-install-btn" type="button" hidden>📲 Installer l'application</button>
 <script src="app.js"></script>
+<script>
+  // Service worker (nécessite HTTPS, ex. GitHub Pages) + bouton d'installation
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('sw.js').catch(err => console.warn('Service worker non enregistré :', err));
+    });
+  }
+  let deferredInstallPrompt = null;
+  const installBtn = document.getElementById('pwa-install-btn');
+  window.addEventListener('beforeinstallprompt', e => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    installBtn.hidden = false;
+  });
+  installBtn.addEventListener('click', async () => {
+    if (!deferredInstallPrompt) return;
+    installBtn.hidden = true;
+    deferredInstallPrompt.prompt();
+    await deferredInstallPrompt.userChoice;
+    deferredInstallPrompt = null;
+  });
+  window.addEventListener('appinstalled', () => { installBtn.hidden = true; });
+</script>
 </body>
 </html>

@@ -1666,3 +1666,21 @@ input:checked + .toggle-slider::before { transform: translateX(16px); }
   .chat-layout { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   .chat-sidebar { display: none; }
 }
+
+/* ========= Bouton d'installation (PWA) ========= */
+.pwa-install-btn {
+  position: fixed;
+  right: 16px;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  z-index: 9999;
+  padding: 10px 16px;
+  border: 1px solid rgba(255,255,255,0.18);
+  border-radius: 999px;
+  background: #1d4ed8;
+  color: #fff;
+  font: 600 13px/1 'DM Sans', Arial, sans-serif;
+  cursor: pointer;
+  box-shadow: 0 6px 20px rgba(0,0,0,0.35);
+}
+.pwa-install-btn:hover { background: #2563eb; }
+.pwa-install-btn[hidden] { display: none; }
